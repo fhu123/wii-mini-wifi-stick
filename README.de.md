@@ -66,7 +66,7 @@ Wii-Menü und Homebrew unterscheidet der Pi an der USB-Geschwindigkeit: Full Spe
 
 ## Was man braucht
 
-- Eine Wii Mini, auf der der Homebrew Channel schon installiert ist
+- Eine Wii Mini, auf der der Homebrew Channel schon installiert ist, siehe [Zuerst der Homebrew Channel](#zuerst-der-homebrew-channel)
 - microSD-Karte ab 16 GB und ein USB-**Datenkabel**
 - Einen dieser kleinen Rechner:
 
@@ -79,6 +79,16 @@ Wii-Menü und Homebrew unterscheidet der Pi an der USB-Geschwindigkeit: Full Spe
 Beim Pi Zero W kamen an der Wii gleichmäßig rund 8 MB/s an.
 
 Der Pi Zero **ohne W** hat kein WLAN und passt nicht. Der Pi hängt über seine Daten-Buchse an der Wii (beim Raspberry die mit „USB“ beschriftete) und bekommt darüber auch Strom.
+
+### Zuerst der Homebrew Channel
+
+Dieses Projekt verändert die Konsole nicht, es braucht eine, auf der Homebrew schon läuft. Bei der Wii Mini geht das mit **[BlueBomb](https://github.com/Fullmetal5/bluebomb)**, über Bluetooth. Dafür braucht man einen Rechner mit Linux, einen Bluetooth-Adapter und einen gewöhnlichen USB-Stick (FAT32).
+
+1. Der [BlueBomb-Anleitung](https://wii.hacks.guide/bluebomb) auf wii.hacks.guide Schritt für Schritt folgen (Englisch). Immer die Schritte für die **Wii Mini** nehmen, nicht die der normalen Wii, und lieber keine Videos.
+2. Gleich danach ein **NAND-Backup** machen und gut aufheben.
+3. Freiwillig: [Priiloader](https://wii.hacks.guide/priiloader), nur nötig für den Direktstart ins Cockpit.
+
+Ein Fehler dabei kann die Konsole unbrauchbar machen. Die Werkzeuge stammen aus eigenen Projekten und sind hier nicht enthalten.
 
 ## Installation (Raspberry Pi)
 
@@ -199,6 +209,7 @@ Dieses Projekt baut auf der Arbeit anderer auf. Wer Freude daran hat, spendiert 
 | Projekt | Was es hier macht | Unterstützen |
 |---|---|---|
 | [devkitPro](https://devkitpro.org) mit [libogc](https://github.com/devkitPro/libogc) | Compiler und Bibliotheken, ohne sie gäbe es kein Wii-Programm | [Patreon](https://www.patreon.com/devkitPro) |
+| [BlueBomb](https://github.com/Fullmetal5/bluebomb) | öffnet der Wii Mini die Tür zu Homebrew | ein Stern auf GitHub |
 | [Priiloader](https://github.com/DacoTaco/priiloader) | lässt die Wii direkt ins Cockpit starten | [Ko-fi](https://ko-fi.com/dacotaco) |
 | [Homebrew Channel](https://github.com/fail0verflow/hbc) | startet Homebrew auf der Wii | ein Stern auf GitHub |
 | [WiiFlow Lite](https://github.com/Fledge68/WiiFlow_Lite) | die Spielesammlung mit Covern | ein Stern auf GitHub |

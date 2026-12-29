@@ -66,7 +66,7 @@ The Pi tells the Wii Menu and homebrew apart by the USB speed: full speed in the
 
 ## You need
 
-- A Wii Mini with the Homebrew Channel already installed
+- A Wii Mini with the Homebrew Channel already installed, see [First the Homebrew Channel](#first-the-homebrew-channel)
 - A microSD card (16 GB or more) and a USB **data** cable
 - One of these small computers:
 
@@ -79,6 +79,16 @@ The Pi tells the Wii Menu and homebrew apart by the USB speed: full speed in the
 With the Pi Zero W, the Wii received a steady 8 MB/s or so.
 
 A Pi Zero **without W** has no Wi-Fi and will not do. The Pi connects to the Wii through its data socket (on a Raspberry Pi the one labelled "USB") and is powered by it as well.
+
+### First the Homebrew Channel
+
+This project does not modify the console, it needs one that already runs homebrew. On a Wii Mini this is done with **[BlueBomb](https://github.com/Fullmetal5/bluebomb)**, over Bluetooth. You need a computer with Linux, a Bluetooth adapter and an ordinary USB stick (FAT32).
+
+1. Follow the [BlueBomb guide](https://wii.hacks.guide/bluebomb) on wii.hacks.guide step by step. Take the steps for the **Wii Mini**, not those for the regular Wii, and rather no videos.
+2. Make a **NAND backup** right away and keep it safe.
+3. Optional: [Priiloader](https://wii.hacks.guide/priiloader), only needed for booting straight into the cockpit.
+
+A mistake here can brick the console. The tools come from their own projects and are not included.
 
 ## Installation (Raspberry Pi)
 
@@ -199,6 +209,7 @@ This project stands on the work of others. If you enjoy it, buy them a coffee:
 | Project | What it does here | Support |
 |---|---|---|
 | [devkitPro](https://devkitpro.org) with [libogc](https://github.com/devkitPro/libogc) | compiler and libraries, without them there would be no Wii program | [Patreon](https://www.patreon.com/devkitPro) |
+| [BlueBomb](https://github.com/Fullmetal5/bluebomb) | opens the door to homebrew on the Wii Mini | a star on GitHub |
 | [Priiloader](https://github.com/DacoTaco/priiloader) | lets the Wii boot straight into the cockpit | [Ko-fi](https://ko-fi.com/dacotaco) |
 | [Homebrew Channel](https://github.com/fail0verflow/hbc) | starts homebrew on the Wii | a star on GitHub |
 | [WiiFlow Lite](https://github.com/Fledge68/WiiFlow_Lite) | the game library with covers | a star on GitHub |
