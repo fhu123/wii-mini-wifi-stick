@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1420"><title>Wii-Stick</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0f1420;color:#eef2f8;font:18px/1.45 system-ui,sans-serif;display:flex;justify-content:center}
+main{width:100%;max-width:440px;padding:28px 20px}
+h1{font-size:26px;margin:0 0 18px}
+#stand{background:#1a2233;border-radius:18px;padding:18px 20px;margin-bottom:22px;min-height:104px}
+#wer{font-size:22px;font-weight:700}
+#mehr{color:#a9b5c9}
+button{display:block;width:100%;min-height:72px;margin:0 0 14px;border:0;border-radius:18px;font:700 20px system-ui,sans-serif;color:#08111f;background:#5cc8ff}
+#wii{background:#7be0a4}#aus{background:#ff8f8f;margin-top:30px}
+button:disabled{opacity:.35}
+button:focus-visible{outline:4px solid #fff}
+#info{min-height:56px;font-weight:600}
+</style></head><body><main>
+<h1>Wii-Stick</h1>
+<div id="stand"><div id="wer">...</div><div id="mehr"></div></div>
+<button id="pc" disabled>Stick an PC</button>
+<button id="wii" disabled>Stick an Wii</button>
+<button id="aus" disabled>Pi ausschalten</button>
+<div id="info" role="status"></div>
+</main><script>
+const $=i=>document.getElementById(i);const DE=/^de/i.test(navigator.language||'de'),t2=(d,e)=>DE?d:e;let arbeit=false,aus=false,weg=false,sicher=0;
+const EN=[[/schon bei der Wii/,'The stick is already on the Wii.'],[/schon beim PC/,'The stick is already on the PC.'],[/jetzt bei der Wii/,'The stick is now on the Wii.'],[/jetzt beim PC: *(.*)/,'The stick is now on the PC: $1'],
+ [/faehrt jetzt herunter/,'The Pi is shutting down.'],[/Homebrew oder ein Spiel/,'Homebrew or a game is running on the Wii. Go back to the Wii Menu first.'],[/kopiert noch/,'The PC is still copying. Please wait.'],
+ [/laeuft schon etwas/,'One moment, something is already running.'],[/nicht geklappt/,'That did not work.'],[/im Heimnetz/,'Home network only'],[/Nicht erlaubt/,'Not allowed'],[/Unbekannter Fehler/,'Unknown error']];
+const uebers=t=>{for(const[a,b]of EN){const m=t.match(a);if(m)return b.replace('$1',()=>m[1]||'')}return t};
+const schoen=t=>!DE?uebers(t):t.replace(/laeuft/g,'läuft').replace(/zurueck/g,'zurück').replace(/menue/g,'menü').replace(/faehrt/g,'fährt').replace(/laesst/g,'lässt');
+const gb=b=>(b/1e9).toFixed(0)+' GB';
+async function hol(p,o={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),o.method?90000:5000);
+ try{const r=await fetch(p,{...o,signal:c.signal});return[r.ok,await r.json()]}finally{clearTimeout(t)}}
+function knoepfe(m,w){const s=arbeit||(w==='spiel'&&m==='wii');$('pc').disabled=s||m!=='wii';$('wii').disabled=arbeit||m!=='pc';$('aus').disabled=s||!m}
+async function stand(){if(arbeit)return;
+ try{const[,d]=await hol('/stand');if(arbeit)return;if(aus){if(!weg)return;aus=weg=false;$('info').textContent=''}
+  $('wer').textContent={wii:t2('Der Stick gehört der Wii','The Wii has the stick'),pc:t2('Der Stick gehört dem PC','The PC has the stick'),keiner:t2('Der Stick ist gerade nirgends','Nobody has the stick right now')}[d.modus];
+  $('mehr').textContent=(d.frei!==undefined?gb(d.frei)+t2(' von ',' of ')+gb(d.gesamt)+t2(' frei. ',' free. '):'')+{aus:t2('Wii nicht verbunden.','Wii not connected.'),menue:t2('Wii ist im Hauptmenü.','The Wii is in the Wii Menu.'),spiel:t2('Auf der Wii läuft gerade ein Programm. Umschalten geht im Hauptmenü.','A program is running on the Wii. Switching works in the Wii Menu.')}[d.wii];
+  knoepfe(d.modus,d.wii);
+ }catch(e){if(arbeit)return;if(aus)weg=true;$('wer').textContent=aus?t2('Der Pi ist aus','The Pi is off'):t2('Pi nicht erreichbar','Cannot reach the Pi');
+  $('mehr').textContent=aus?t2('In 15 Sekunden darfst du die Wii ausschalten.','You may switch off the Wii in 15 seconds.'):t2('Ist die Wii an? Nach dem Einschalten kann es bis zu 3 Minuten dauern.','Is the Wii on? After switching it on this can take up to 3 minutes.');knoepfe('')}}
+async function tun(was,text){arbeit=true;knoepfe('');$('info').textContent=text;
+ try{const[ok,d]=await hol('/'+was,{method:'POST',headers:{'X-Wiistick':'1'}});$('info').textContent=schoen(d.text);if(ok&&was==='aus'){aus=true;$('wer').textContent=t2('Der Pi fährt herunter','The Pi is shutting down');$('mehr').textContent=t2('Bitte die Wii noch anlassen.','Please leave the Wii on for now.')}}
+ catch(e){$('info').textContent=t2('Keine Antwort vom Pi.','No answer from the Pi.')}
+ arbeit=false;if(!aus)stand()}
+$('pc').onclick=()=>tun('pc',t2('Schalte um ...','Switching ...'));
+$('wii').onclick=()=>tun('wii',t2('Schalte um ...','Switching ...'));
+$('aus').onclick=()=>{if(Date.now()-sicher>5000){sicher=Date.now();$('info').textContent=t2('Zum Ausschalten noch einmal drücken.','Press again to switch off.');return}tun('aus',t2('Der Pi wird ausgeschaltet ...','Switching off the Pi ...'))};
+if(!DE){document.documentElement.lang='en';$('pc').textContent='Stick to PC';$('wii').textContent='Stick to Wii';$('aus').textContent='Switch off the Pi'}
+$('wer').textContent=t2('Suche den Pi ...','Looking for the Pi ...');
+stand();setInterval(stand,3000);
+</script></body></html>

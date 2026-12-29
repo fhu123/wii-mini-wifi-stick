@@ -1,0 +1,301 @@
+#!/usr/bin/python3 -I
+# Liest Wuensche der Wii-Programme "Stick an PC" / "Stick an Wii" / "Alles aus"
+# und zeigt im Heimnetz die Fernbedienung fuers Handy: http://wiistick.local
+# Sie stehen in Sektor 64 des USB-Speichers: ungenutzter Platz vor der ersten Partition,
+# das Dateisystem wird davon nicht beruehrt.
+#   0-15 Kennung | 16 Wunsch: 0, 'P' (PC), 'W' (Wii), 'A' (Pi aus) | 17 Antwort: 'B' bereit, 'O' ok, 'K' PC kopiert noch
+import fcntl, glob, ipaddress, json, os, socket, struct, subprocess, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+E = os.environ.get
+GROSS = E('T_GROSS', '/dev/wii-stick' if os.path.exists('/etc/wii-stick.bereich') else '/srv/wii-stick.img')
+KLEIN = E('T_KLEIN', '/srv/wii-schalter.img')
+MODUL = E('T_MODUL', '/sys/module/g_mass_storage/parameters/file')
+UDC = E('T_UDC', '/sys/class/udc/*')
+STICK = E('T_STICK', '/usr/local/sbin/wii-stick')
+WARTEN = int(E('T_WARTEN', '180'))
+PORT = int(E('T_PORT', '80'))
+SEITE = E('T_SEITE', '/usr/local/share/wii-stick/fernbedienung.html')
+ORT = E('T_ORT', '/srv/wii')
+KENNUNG = b'WIISTICK-SCHALT1'
+POS = 64 * 512
+# Fuer das Cockpit auf der Wii: Sektor 65 Live-Daten vom Pi, Sektor 66 Lebenszeichen der Wii.
+# Geschrieben wird nur, solange das Cockpit laeuft (schont die Speicherkarte).
+DATEN, PULS = b'WIISTICK-DATEN01', b'WIISTICK-PULS001'
+
+
+def text(muster):
+    for p in glob.glob(muster):
+        try:
+            with open(p) as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return ''
+
+
+def aktiv():                       # Welches Image sieht die Wii gerade?
+    d = text(MODUL).split(',')[0]
+    return d if d in (GROSS, KLEIN) else None
+
+
+def lesen(img):
+    with open(img, 'rb') as f:
+        f.seek(POS)
+        return f.read(512)
+
+
+def schreiben(img, wunsch, antwort):
+    s = KENNUNG + wunsch + antwort
+    with open(img, 'r+b', buffering=0) as f:
+        f.seek(POS)
+        f.write(s + bytes(512 - len(s)))
+
+
+def sektor(img, nr, neu=None):
+    with open(img, 'rb' if neu is None else 'r+b', buffering=0) as f:
+        f.seek(nr * 512)
+        if neu is None:
+            return f.read(512)
+        f.write(neu.ljust(512, b'\0')[:512])
+
+
+def ip(karte='wlan0'):             # eigene Adresse im WLAN, leer ohne Verbindung
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            return socket.inet_ntoa(fcntl.ioctl(s, 0x8915, struct.pack('256s', karte.encode()))[20:24])
+    except OSError:
+        return ''
+
+
+class Cockpit:
+    def __init__(self):
+        self.puls, self.bis, self.cpu, self.nr = None, 0, (0, 0), 0
+
+    def anlegen(self, img):        # nur leeren Platz oder die eigene Kennung ueberschreiben
+        for nr, k in ((65, DATEN), (66, PULS)):
+            alt = sektor(img, nr)
+            if not any(alt) or alt[:16] == k:
+                sektor(img, nr, k)
+        self.puls, self.bis = sektor(img, 66)[16:20], 0
+
+    def messen(self, img):
+        z = [int(x) for x in text('/proc/stat').split('\n')[0].split()[1:9]]
+        ges, frei = sum(z), z[3] + z[4]
+        dg, df = ges - self.cpu[0], frei - self.cpu[1]
+        self.cpu = (ges, frei)
+        m = dict(x.split(':') for x in text('/proc/meminfo').splitlines())
+        kb = lambda n: int(m[n].split()[0])
+        d = {'uhr': time.strftime('%H:%M:%S'),
+             'datum': ('Mo Di Mi Do Fr Sa So'.split()[time.localtime().tm_wday]) + time.strftime(' %d.%m.%Y'),
+             'temp': round(int(text('/sys/class/thermal/thermal_zone0/temp') or 0) / 1000),
+             'cpu': max(0, min(100, 100 - 100 * df // dg)) if dg > 0 else 0,
+             'ram': 100 - 100 * kb('MemAvailable') // kb('MemTotal'),
+             'an': int(float(text('/proc/uptime').split()[0]) // 60)}
+        w = [x.split() for x in text('/proc/net/wireless').splitlines() if 'wlan0' in x]
+        if w:
+            d['wlan'] = int(float(w[0][3]))
+        d['ip'] = ip()
+        d['netz'] = 0 if not d['ip'] or text('/run/wlan-netz').strip() == 'weg' else 1    # schreibt der wlan-waechter
+        start = struct.unpack('<I', sektor(img, 0)[454:458])[0]
+        b, i = sektor(img, start), sektor(img, start + 1)
+        f = struct.unpack_from('<I', i, 488)[0]
+        if i[:4] == b'RRaA' and f != 0xffffffff:
+            d['frei'], d['gesamt'] = f * b[13] // 2048, struct.unpack_from('<I', b, 32)[0] // 2048
+        return d
+
+    def takt(self, img):
+        p = sektor(img, 66)
+        if p[:16] != PULS:
+            return
+        if p[16:20] != self.puls:
+            self.puls, self.bis = p[16:20], time.monotonic() + 15
+        if time.monotonic() < self.bis and sektor(img, 65)[:16] == DATEN:
+            self.nr = (self.nr + 1) % 1000
+            sektor(img, 65, DATEN + (';nr=%d;' % self.nr + ''.join('%s=%s;' % x for x in self.messen(img).items())).encode())
+
+
+def geschrieben():                 # bisher auf den grossen Speicher geschriebene Sektoren
+    if GROSS.startswith('/dev/'):  # aufgeteilte Karte: der Wii-Bereich ist selbst das Laufwerk
+        t = text('/sys/block/%s/stat' % os.path.basename(os.path.realpath(GROSS))).split()
+        return int(t[6]) if len(t) > 6 else 0
+    a = subprocess.run(['losetup', '-j', GROSS, '-n', '-O', 'NAME'], capture_output=True, text=True).stdout.split()
+    t = text('/sys/block/%s/stat' % os.path.basename(a[0])).split() if a else []
+    return int(t[6]) if len(t) > 6 else 0
+
+
+def offen():                       # hat der PC Dateien zum Schreiben offen?
+    t = subprocess.run(['smbstatus', '-L'], capture_output=True, text=True).stdout
+    return 'WRONLY' in t or 'RDWR' in t
+
+
+def pc_kopiert():
+    a = geschrieben()
+    for _ in range(4):
+        if offen():
+            return True
+        time.sleep(1)
+    return geschrieben() != a
+
+
+def im_menue():                    # Wii-Menue = full-speed, Homebrew und Spiele = high-speed
+    return text(UDC + '/state') == 'configured' and text(UDC + '/current_speed') == 'full-speed'
+
+
+def auf_menue_warten(img):
+    ruhig, ende = 0, time.monotonic() + WARTEN
+    while time.monotonic() < ende and aktiv() == img:
+        ruhig = ruhig + 1 if im_menue() else 0
+        if ruhig >= 3:
+            return True
+        time.sleep(1)
+    return False
+
+
+def bearbeiten(img, neu):
+    s = lesen(img)
+    if neu or s[:16] != KENNUNG:
+        # Nur leeren Platz oder die eigene Kennung ueberschreiben
+        if s[:16] == KENNUNG or not any(s):
+            schreiben(img, b'\0', b'B')
+        return
+    w = s[16:17]
+    if (img, w) not in ((GROSS, b'P'), (KLEIN, b'W'), (GROSS, b'A'), (KLEIN, b'A')):
+        return
+    if img == KLEIN and pc_kopiert():
+        if lesen(img)[16:17] == w:
+            schreiben(img, w, b'K')
+        return
+    if lesen(img)[16:17] != w:     # inzwischen an der Wii abgebrochen
+        return
+    schreiben(img, b'\0', b'O')
+    print('Wunsch der Wii:', w.decode(), flush=True)
+    if w == b'A':
+        time.sleep(3)              # die Wii soll die Antwort noch lesen koennen
+        if subprocess.run([STICK, 'aus', '--force']).returncode:
+            schreiben(img, b'\0', b'B')
+        return
+    if auf_menue_warten(img):
+        if w == b'W' and pc_kopiert():
+            print('PC schreibt wieder, nicht umgeschaltet', flush=True)
+        else:
+            subprocess.run([STICK, 'pc' if w == b'P' else 'wii'])
+    else:
+        print('Wii kam nicht ins Hauptmenue, nicht umgeschaltet', flush=True)
+    if aktiv() == img:
+        schreiben(img, b'\0', b'B')
+
+
+def stand():
+    img = aktiv()
+    usb = text(UDC + '/state') == 'configured'
+    d = {'modus': {GROSS: 'wii', KLEIN: 'pc'}.get(img, 'keiner'),
+         'wii': 'aus' if not usb else 'menue' if im_menue() else 'spiel'}
+    if d['modus'] == 'pc':
+        v = os.statvfs(ORT)
+        d['frei'], d['gesamt'] = v.f_bavail * v.f_frsize, v.f_blocks * v.f_frsize
+    return d
+
+
+class Fernbedienung(BaseHTTPRequestHandler):
+    timeout = 15
+    taste = threading.Lock()
+
+    def log_message(self, *a):
+        pass
+
+    def senden(self, code, art, daten):
+        self.send_response(code)
+        self.send_header('Content-Type', art + '; charset=utf-8')
+        self.send_header('Content-Length', str(len(daten)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(daten)
+
+    def antwort(self, code, **d):
+        self.senden(code, 'application/json', json.dumps(d).encode())
+
+    def erlaubt(self):             # nur Heimnetz, und keine fremden Webseiten
+        a = ipaddress.ip_address(self.client_address[0].split('%')[0])
+        a = getattr(a, 'ipv4_mapped', None) or a
+        host = self.headers.get('Host', '').lower()
+        host = host[1:].split(']')[0].split('%')[0] if host[:1] == '[' else host.split(':')[0]
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            ich = socket.gethostname().split('.')[0].lower()
+            if host != 'localhost' and host not in [n + e for n in ('wiistick', ich) for e in ('', '.local', '.fritz.box', '.lan', '.home')]:
+                return False
+        return a.is_private or a.is_loopback or a.is_link_local
+
+    def do_GET(self):
+        if not self.erlaubt():
+            return self.antwort(403, text='Nur im Heimnetz')
+        if self.path == '/':
+            with open(SEITE, 'rb') as f:
+                return self.senden(200, 'text/html', f.read())
+        if self.path == '/stand':
+            return self.antwort(200, **stand())
+        self.antwort(404, text='Gibt es nicht')
+
+    def do_POST(self):
+        was = {'/pc': 'pc', '/wii': 'wii', '/aus': 'aus'}.get(self.path)
+        # Den Zusatz-Kopf koennen fremde Webseiten nicht mitschicken
+        if not self.erlaubt() or self.headers.get('X-Wiistick') != '1':
+            return self.antwort(403, text='Nicht erlaubt')
+        if not was:
+            return self.antwort(404, text='Gibt es nicht')
+        if not self.taste.acquire(blocking=False):
+            return self.antwort(409, text='Moment, es laeuft schon etwas.')
+        try:
+            if was != 'pc' and aktiv() == KLEIN and pc_kopiert():
+                return self.antwort(409, text='Der PC kopiert noch. Bitte warten.')
+            r = subprocess.run([STICK, was], capture_output=True, text=True)
+            print('Handy:', was, 'ok' if not r.returncode else r.stderr.strip()[-200:], flush=True)
+            zeilen = (r.stderr if r.returncode else r.stdout).strip().splitlines() or ['Unbekannter Fehler']
+            self.antwort(409 if r.returncode else 200, text=zeilen[-1].replace('FEHLER: ', ''))
+        except OSError as e:
+            print('Handy:', was, e, flush=True)
+            self.antwort(500, text='Das hat nicht geklappt.')
+        finally:
+            self.taste.release()
+
+
+class Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6   # IPv6 und IPv4, wiistick.local liefert beides
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def fernbedienung():
+    while True:                    # Fehler hier duerfen das Umschalten nie stoeren
+        try:
+            Server(('::', PORT), Fernbedienung).serve_forever()
+        except OSError as e:
+            print('Fernbedienung:', e, flush=True)
+            time.sleep(30)
+
+
+def main():
+    if os.path.exists(SEITE):
+        threading.Thread(target=fernbedienung, daemon=True).start()
+    letztes, cockpit = None, Cockpit()
+    while True:
+        img = aktiv()
+        if img:
+            try:
+                bearbeiten(img, img != letztes)
+                if aktiv() == img:
+                    if img != letztes:
+                        cockpit.anlegen(img)
+                    cockpit.takt(img)
+            except (OSError, ValueError, KeyError, struct.error) as e:
+                print('Fehler:', e, flush=True)
+        letztes = img
+        time.sleep(1)
+
+
+if __name__ == '__main__':
+    main()

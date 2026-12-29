@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+<name>Alles aus</name>
+<version>1.0</version>
+<short_description>Pi und Wii ausschalten / All off</short_description>
+<long_description>Faehrt den Raspberry Pi herunter, wartet und schaltet dann die Wii aus.
+
+Shuts down the Pi, waits and then switches off the Wii.</long_description>
+</app>

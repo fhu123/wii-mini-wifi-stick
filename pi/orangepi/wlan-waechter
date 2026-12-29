@@ -1,0 +1,48 @@
+#!/bin/bash
+# Der WLAN-Treiber (uwe5622) bleibt manchmal stumm haengen und haelt sich trotzdem fuer verbunden.
+# Prueft alle 15 s den Router, nach dem ersten Ausfall alle 4 s. Nach 3 Ausfaellen: 1. Treiber neu laden, 2. Treiber samt Bluetooth
+# neu laden (beide teilen sich Chip und Antenne, Bluetooth ist sonst aus), 3. Netzwerkdienst neu starten.
+# Der Stick an der Wii wird davon nicht beruehrt.   Ansehen: journalctl -u wlan-waechter
+# Haengt er am Reserve-Netz, geht er nach 1 Minute (dann alle 10) zurueck zum Wunsch-Netz (hoechste Prioritaet).
+PAUSE=${T_PAUSE:-15}; aus=0; versuch=0; gw=; fremd=0; nie=0
+wunsch() { nmcli -t -f AUTOCONNECT-PRIORITY,NAME connection show | grep ':wlan' | sort -rn | head -n1 | cut -d: -f2; }
+aktiv() { nmcli -t -f DEVICE,NAME connection show --active | sed -n 's/^wlan0://p'; }
+# Nach dem Laden des Treibers kennt er noch nicht alle Sender: suchen lassen, bis das Wunsch-Netz klappt
+if [ "${1:-}" = verbinde ]; then
+    w=$(wunsch)
+    for i in 1 2 3; do nmcli device wifi rescan >/dev/null 2>&1; sleep "${T_KURZ:-4}"; timeout 40 nmcli connection up "$w" >/dev/null 2>&1 && { echo "verbunden mit $w"; exit 0; }; done
+    echo "$w nicht erreichbar, nehme die Reserve"; timeout 60 nmcli device connect wlan0 >/dev/null 2>&1; exit
+fi
+N=${T_NETZ:-/run/wlan-netz}                          # liest wii-umschalter fuer die Anzeige im Cockpit
+RX=${T_RX:-/sys/class/net/wlan0/statistics/rx_bytes}; vorher=0
+laeuft() {   # beim Kopieren antwortet der Router manchmal zu spaet: Kommen dabei weiter Daten an (ueber 100 KB), lebt das WLAN
+    local v=$vorher; vorher=$(cat "$RX" 2>/dev/null || echo 0); [ "$v" -gt 0 ] && [ $((vorher-v)) -gt 100000 ]
+}
+melde() { echo "$1" > "$N.neu" && mv "$N.neu" "$N"; }
+router() { n=$(ip -4 route show default dev wlan0 2>/dev/null | awk '{print $3; exit}'); [ -z "$n" ] || gw=$n; [ -n "$gw" ] && ping -c 1 -W 3 -I wlan0 "$gw" >/dev/null 2>&1; }
+laden() {   # losgeloest, damit ein klemmender Treiber nicht den Waechter mitreisst; $1 = Befehl vor dem Laden. Hoechstens 45 s warten
+    systemd-run --collect --unit=wlan-treiber-neu bash -c "nmcli device disconnect wlan0; modprobe -r sprdwl_ng; $1 sleep 2; modprobe sprdwl_ng; sleep 3; /usr/local/sbin/wlan-waechter verbinde" || true
+    sleep "${T_ANLAUF:-12}"; for i in $(seq "${T_LADEN:-8}"); do router && break; sleep "${T_KURZ:-2}"; done
+}
+while sleep "$([ "$aus" = 0 ] && echo "$PAUSE" || echo "${T_EILIG:-4}")"; do
+    n=$(ip -4 route show default dev wlan0 2>/dev/null | awk '{print $3; exit}'); [ -z "$n" ] || gw=$n
+    if [ -z "$gw" ]; then                          # war noch nie verbunden: NetworkManager machen lassen, alle 2 Minuten nachhelfen
+        nie=$((nie+1)); [ $((nie % 8)) != 0 ] || [ -z "$(wunsch)" ] || { echo "Noch nie verbunden: Treiber neu laden"; melde weg; laden ""; }
+        continue
+    fi
+    if ping -c 1 -W 3 -I wlan0 "$gw" >/dev/null 2>&1; then
+        [ "$versuch" = 0 ] || echo "WLAN geht wieder"
+        aus=0; versuch=0; vorher=0; melde ok
+        w=$(wunsch); if [ -n "$w" ] && [ "$(aktiv)" != "$w" ]; then
+            fremd=$((fremd+1)); [ $((fremd % 40)) != 4 ] || { echo "Haengt am Reserve-Netz, gehe zurueck zu $w"; "$0" verbinde; }
+        else fremd=0; fi
+        continue
+    fi
+    if laeuft; then aus=1; melde ok; continue; fi  # bleibt wachsam: alle 4 s weiter pruefen
+    aus=$((aus+1)); [ "$aus" -lt 2 ] || melde weg
+    [ "$aus" -ge 3 ] || continue
+    aus=0; versuch=$((versuch+1))
+    if [ $((versuch % 3)) = 0 ]; then echo "Router antwortet nicht, Versuch $versuch: Netzwerkdienst neu starten"; timeout 60 systemctl restart NetworkManager
+    elif [ $((versuch % 3)) = 1 ]; then echo "Router antwortet nicht, Versuch $versuch: Treiber neu laden"; laden ""
+    else echo "Router antwortet nicht, Versuch $versuch: Treiber und Bluetooth neu laden"; laden "modprobe -r sprdbt_tty; modprobe sprdbt_tty;"; fi
+done

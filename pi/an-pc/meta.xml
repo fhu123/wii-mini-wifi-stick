@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+<name>Stick an PC</name>
+<version>1.0</version>
+<short_description>Speicher an den PC / Stick to PC</short_description>
+<long_description>Bittet den Raspberry Pi, den USB-Stick umzuschalten. Danach geht es zurueck ins Wii-Menue.
+
+Asks the Pi to hand the USB stick to the PC, then returns to the Wii Menu.</long_description>
+</app>

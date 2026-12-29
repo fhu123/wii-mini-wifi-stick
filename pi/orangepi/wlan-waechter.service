@@ -1,0 +1,9 @@
+[Unit]
+Description=Verbindet das WLAN neu, wenn der Treiber haengt
+After=NetworkManager.service
+[Service]
+ExecStart=/usr/local/sbin/wlan-waechter
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

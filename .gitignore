@@ -1,0 +1,13 @@
+# Never publish images, NAND dumps, keys or games
+*.img
+*.img.*
+*.bin
+*.wbfs
+*.iso
+*.wad
+*nand*
+*keys*
+*ed25519*
+wpa_supplicant.conf
+*.nmconnection
+!wii/src/schrift.bin

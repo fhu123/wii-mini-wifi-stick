@@ -1,0 +1,36 @@
+#!/bin/sh
+# Schutz gegen hartes Ausschalten: laeuft als allererstes Programm (init=) und haengt das System nur lesend ein.
+# Alle Aenderungen landen im Arbeitsspeicher und sind nach dem Ausschalten weg. Der Wii-Bereich bleibt normal beschreibbar.
+# Geht etwas schief, startet der Pi wie immer.
+# Notausgang beim Raspberry: am PC eine Datei kein-schutz.txt auf das Laufwerk bootfs legen.
+#   Ein und aus: sudo wii-stick schutz an|aus
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; T=/mnt
+sag() { echo "wii-schutz: $*"; { echo "<4>wii-schutz: $*" > /dev/kmsg; } 2>/dev/null; }
+normal() { sag "aus: $1"; shift; exec /sbin/init "$@"; }
+[ -e /etc/wii-schutz.an ] || normal "nicht eingeschaltet" "$@"
+[ -e /etc/wii-stick.bereich ] || normal "Karte ist nicht aufgeteilt, die Spiele laegen sonst im Arbeitsspeicher" "$@"
+[ ! -e /etc/wii-stick.neue-karte ] || normal "erster Start einer neuen Karte" "$@"
+mount -n -t tmpfs -o mode=0755,size=40% schutz $T || normal "kein Arbeitsspeicher" "$@"
+zurueck() { m=$1; shift; umount -n "$T/setup" 2>/dev/null; umount -n -l $T; normal "$m" "$@"; }
+mkdir -p $T/fest $T/ram/oben $T/ram/arbeit $T/neu $T/setup
+S=; read -r S < /etc/wii-schutz.an                         # Name des Laufwerks fuer den Notausgang, leer = keins
+if [ -d /schutz-probe ]; then [ ! -e /schutz-probe/kein-schutz.txt ] || zurueck "Notausgang" "$@"        # nur beim Test
+elif [ -n "$S" ]; then
+    S=/dev/disk/by-label/$S; i=0; while [ ! -e "$S" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+    mount -n -t vfat -o ro "$S" $T/setup || zurueck "Startlaufwerk nicht lesbar" "$@"
+    [ ! -e $T/setup/kein-schutz.txt ] || zurueck "Notausgang" "$@"
+    umount -n $T/setup
+fi
+grep -qw overlay /proc/filesystems || modprobe overlay || zurueck "overlay fehlt" "$@"
+mount -n --bind / $T/fest && mount -n -t overlay -o "lowerdir=$T/fest,upperdir=$T/ram/oben,workdir=$T/ram/arbeit" schutz $T/neu || zurueck "overlay geht nicht" "$@"
+mkdir -p $T/neu/media/fest || zurueck "fest" "$@"
+while read -r a o t w x y; do     # Wurzel weglassen, Startlaufwerk nur lesend
+    case "$a:$o:$t" in "#"*|::) ;; *:/:*) ;; *:vfat) echo "$a $o $t $w,ro 0 0" ;; *) echo "$a $o $t $w $x $y" ;; esac
+done < /etc/fstab > $T/ram/fstab; cat $T/ram/fstab > $T/neu/etc/fstab || zurueck "fstab" "$@"
+mount -n --bind $T/fest $T/neu/media/fest || zurueck "fest" "$@"
+W=; for d in dev proc sys run; do
+    [ -d /$d ] && mountpoint -q /$d || continue
+    if mount -n --move /$d $T/neu/$d; then W="$d $W"; else for d in $W; do mount -n --move $T/neu/$d /$d; done; zurueck "umhaengen" "$@"; fi
+done
+cd $T/neu && pivot_root . mnt || { cd /; for d in $W; do mount -n --move $T/neu/$d /$d; done; zurueck "pivot_root" "$@"; }
+exec chroot . /bin/sh -c 'umount -n -l /mnt; : > /run/wii-schutz.aktiv; { echo "<4>wii-schutz: aktiv" > /dev/kmsg; } 2>/dev/null; exec /sbin/init "$@"' init "$@" < /dev/console > /dev/console 2>&1

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+<name>Wii-Cockpit</name>
+<version>3.6</version>
+<short_description>Oberflaeche mit Live-Daten / Live dashboard</short_description>
+<long_description>Cockpit, Spiele, Klassiker und Tools in einer Oberflaeche. Zeigt den Zustand des Raspberry Pi, gibt den Stick an den PC und schaltet alles sauber aus.
+
+Games, classics and tools in one 3D menu, with live data from the Pi.</long_description>
+<ahb_access/>
+</app>

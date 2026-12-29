@@ -1,0 +1,4 @@
+*.sh text eol=lf
+pi/wii-umschalter text eol=lf
+*.cmd text eol=crlf
+*.dol binary
